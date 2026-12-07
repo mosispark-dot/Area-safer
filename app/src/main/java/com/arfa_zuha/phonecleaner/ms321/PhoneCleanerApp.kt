@@ -20,16 +20,25 @@ class PhoneCleanerApp : Application(), DefaultLifecycleObserver {
         private const val TAG = "PhoneCleanerApp"
         val mobileAdsInitialized = AtomicBoolean(false)
         private val isInitializing = AtomicBoolean(false)
-        // Callers that asked for init while it was in flight; run on completion.
-        private val pendingCallbacks = mutableListOf<() -> Unit>()
+        // Callers that asked for init while it was in flight; answered when it finishes.
+        private val pendingCallbacks = mutableListOf<PendingInit>()
     }
+
+    private class PendingInit(val onComplete: (() -> Unit)?, val onUnavailable: (() -> Unit)?)
 
     /**
      * Single gate for starting the Mobile Ads SDK. Every ad loader routes through here, so
      * refusing when UMP says ads can't be requested keeps any ad request from going out before
      * consent. canRequestAds() persists across launches; the splash refreshes it each start.
+     *
+     * Exactly one of the two callbacks runs per call: [onComplete] once the SDK is ready, or
+     * [onUnavailable] when ads can't be requested (no consent) or init failed. A loader waiting
+     * on this can therefore always resolve its own listeners instead of hanging.
      */
-    fun initializeMobileAdsSdk(onComplete: (() -> Unit)? = null) {
+    fun initializeMobileAdsSdk(
+        onUnavailable: (() -> Unit)? = null,
+        onComplete: (() -> Unit)? = null
+    ) {
         if (mobileAdsInitialized.get()) {
             onComplete?.invoke()
             return
@@ -37,19 +46,20 @@ class PhoneCleanerApp : Application(), DefaultLifecycleObserver {
 
         if (!UserMessagingPlatform.getConsentInformation(this).canRequestAds()) {
             Log.d(TAG, "UMP consent not obtained yet -> not initializing MobileAds")
+            onUnavailable?.invoke()
             return
         }
 
-        // Queue the caller; every queued callback runs once, when init really completes.
+        // Queue the caller; every queued caller hears back once, when init really finishes.
         synchronized(pendingCallbacks) {
             if (mobileAdsInitialized.get()) {
                 // Completed between the first check and taking the lock.
                 onComplete?.invoke()
                 return
             }
-            onComplete?.let { pendingCallbacks.add(it) }
+            pendingCallbacks.add(PendingInit(onComplete, onUnavailable))
             if (!isInitializing.compareAndSet(false, true)) {
-                return // init already in flight; our callback is queued
+                return // init already in flight; our callbacks are queued
             }
         }
 
@@ -70,16 +80,20 @@ class PhoneCleanerApp : Application(), DefaultLifecycleObserver {
     }
 
     private fun finishInit(success: Boolean) {
-        val callbacks: List<() -> Unit>
+        val waiters: List<PendingInit>
         synchronized(pendingCallbacks) {
             mobileAdsInitialized.set(success)
             isInitializing.set(false)
-            callbacks = if (success) pendingCallbacks.toList() else emptyList()
-            // On failure drop the waiters: their next load attempt retries init.
+            waiters = pendingCallbacks.toList()
             pendingCallbacks.clear()
         }
-        callbacks.forEach { cb ->
-            try { cb() } catch (e: Exception) { Log.e(TAG, "MobileAds init callback failed", e) }
+        // On failure tell every waiter, so it can fail its load; its next attempt retries init.
+        waiters.forEach { waiter ->
+            try {
+                if (success) waiter.onComplete?.invoke() else waiter.onUnavailable?.invoke()
+            } catch (e: Exception) {
+                Log.e(TAG, "MobileAds init callback failed", e)
+            }
         }
     }
 

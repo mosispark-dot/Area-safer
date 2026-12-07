@@ -30,7 +30,17 @@ class DataSourceRemoteBanner(private val context: Context) {
     fun fetchBannerAd(adView: AdView, adKey: String, adId: String, bannerAdType: BannerAdType, callback: (ItemBannerAd?) -> Unit) {
         if (!com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp.mobileAdsInitialized.get()) {
             Log.d(TAG_ADS, "$adKey -> fetchBannerAd: MobileAds not initialized, initializing...")
-            (context.applicationContext as? com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp)?.initializeMobileAdsSdk {
+            val app = context.applicationContext as? com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp
+            if (app == null) {
+                mainHandler.post { callback.invoke(null) }
+                return
+            }
+            app.initializeMobileAdsSdk(
+                onUnavailable = {
+                    Log.e(TAG_ADS, "$adKey -> fetchBannerAd: MobileAds unavailable (no consent or init failed)")
+                    mainHandler.post { callback.invoke(null) }
+                }
+            ) {
                 mainHandler.post { fetchBannerAd(adView, adKey, adId, bannerAdType, callback) }
             }
             return

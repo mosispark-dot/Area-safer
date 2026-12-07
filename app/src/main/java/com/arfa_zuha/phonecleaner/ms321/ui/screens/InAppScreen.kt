@@ -94,6 +94,8 @@ fun InAppScreen(
 
     val isPremium by billingManager.isPremium.collectAsState()
     val trialInfo by billingManager.trialInfo.collectAsState()
+    // Drop any error from before this paywall opened, so it isn't toasted again here.
+    remember { billingManager.clearLastError() }
     val lastError by billingManager.lastError.collectAsState()
 
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -110,6 +112,7 @@ fun InAppScreen(
         onDispose {
             timeoutJob?.cancel()
             isAdLoadingDialogVisible = false
+            billingManager.endPurchaseFlow()
         }
     }
 
@@ -119,8 +122,11 @@ fun InAppScreen(
 
         val prefs = diComponent.sharedPreferenceUtils
         val isUserPremium = isPremium || prefs.isAppPurchased
+        // No consent -> no ad can load; close right away instead of showing the loading dialog.
+        val canRequestAds = com.google.android.ump.UserMessagingPlatform
+            .getConsentInformation(context).canRequestAds()
 
-        if (activity == null || isUserPremium || !prefs.interInApp) {
+        if (activity == null || isUserPremium || !prefs.interInApp || !canRequestAds) {
             onBack()
             return
         }
@@ -184,19 +190,6 @@ fun InAppScreen(
         showCloseButton = true
     }
 
-    // Paywall impression (once per opening). price_loaded=false means Play hadn't returned
-    // a price yet, so the purchase button started disabled.
-    LaunchedEffect(Unit) {
-        if (!isPremium) {
-            val info = billingManager.trialInfo.value
-            AnalyticsHelper.logPaywallView(
-                source = source,
-                hasTrial = info.hasFreeTrial,
-                priceLoaded = info.weeklyPriceFormatted.isNotBlank()
-            )
-        }
-    }
-
     LaunchedEffect(isPremium) {
         if (isPremium) {
             showCloseButton = true
@@ -209,6 +202,18 @@ fun InAppScreen(
         }
         billingManager.refreshPrices()
         billingManager.updateTrialInfo()
+
+        // Paywall impression (once per opening), logged after the refresh above so has_trial
+        // and price_loaded match what the user sees. price_loaded=false means Play hadn't
+        // returned a price yet, so the purchase button started disabled.
+        if (!billingManager.isPremium.value) {
+            val info = billingManager.trialInfo.value
+            AnalyticsHelper.logPaywallView(
+                source = source,
+                hasTrial = info.hasFreeTrial,
+                priceLoaded = info.weeklyPriceFormatted.isNotBlank()
+            )
+        }
     }
 
     LaunchedEffect(lastError) {
@@ -224,6 +229,8 @@ fun InAppScreen(
             if (msg != null) {
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
+            // Consumed: reset so the same error later is shown again, not swallowed by StateFlow.
+            billingManager.clearLastError()
         }
     }
 

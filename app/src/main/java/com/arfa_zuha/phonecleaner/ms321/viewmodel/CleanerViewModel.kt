@@ -100,7 +100,10 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
                     statusMessage = "Successfully freed ${formatBytes(cleared)} of junk files!"
                 )
             }
-            AnalyticsHelper.logCleanAction("junk_clean", sizeFreedBytes = cleared)
+            // Only a clean that freed space is a "value delivered" moment.
+            if (cleared > 0) {
+                AnalyticsHelper.logCleanAction("junk_clean", sizeFreedBytes = cleared)
+            }
         }
     }
 

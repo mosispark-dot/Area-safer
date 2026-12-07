@@ -99,6 +99,12 @@ How it works:
   ad user data and analytics storage. Advanced consent mode: when consent is denied, Firebase
   still sends cookieless pings and GA4 models the missing data.
 - Order matters: Firebase starts at process launch (before `SplashActivity` runs UMP), as Google requires.
+- **Known gap (open decision):** `eu_consent_policy` is only supported for `ad_user_data` and
+  `ad_personalization`. `analytics_storage` and `ad_storage` default to granted for everyone, so
+  for EEA/UK users the first events (`first_open`, `splash_start`, …) are sent with storage granted
+  before the consent form. Defaulting them to `false` would deny them for every user worldwide
+  until something grants them, which affects all GA4 data; decide this with whoever owns privacy
+  compliance before changing it.
 
 **Required one-time step (AdMob UI, cannot be done from code):** AdMob → Privacy & messaging →
 GDPR / European regulations settings → turn **consent mode** on. Without it, UMP does not pass

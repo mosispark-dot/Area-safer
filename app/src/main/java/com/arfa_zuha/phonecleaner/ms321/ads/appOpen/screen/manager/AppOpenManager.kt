@@ -74,7 +74,17 @@ abstract class AppOpenManager {
 
         if (!com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp.mobileAdsInitialized.get()) {
             Log.d(TAG_ADS, "$adType -> loadAppOpen: MobileAds not initialized, initializing...")
-            (context.applicationContext as? com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp)?.initializeMobileAdsSdk {
+            val app = context.applicationContext as? com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp
+            if (app == null) {
+                mainHandler.post { listener?.onResponse(false, "MobileAds unavailable") }
+                return
+            }
+            app.initializeMobileAdsSdk(
+                onUnavailable = {
+                    Log.e(TAG_ADS, "$adType -> loadAppOpen: MobileAds unavailable (no consent or init failed)")
+                    mainHandler.post { listener?.onResponse(false, "MobileAds unavailable") }
+                }
+            ) {
                 mainHandler.post {
                     loadAppOpen(context, adType, appOpenId, adEnable, isAppPurchased, isInternetConnected, listener)
                 }

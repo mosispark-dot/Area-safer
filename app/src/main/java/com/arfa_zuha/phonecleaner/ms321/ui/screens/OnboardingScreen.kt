@@ -101,8 +101,11 @@ fun OnboardingScreen(
 
         val isPremium = diComponent.sharedPreferenceUtils.isAppPurchased || diComponent.billingManager.isPremium.value
         val interEnabled = diComponent.sharedPreferenceUtils.interOnboarding
+        // No consent -> no ad can load; don't make the user sit through the loading dialog.
+        val canRequestAds = com.google.android.ump.UserMessagingPlatform
+            .getConsentInformation(context).canRequestAds()
 
-        if (activity == null || isPremium || !interEnabled) {
+        if (activity == null || isPremium || !interEnabled || !canRequestAds) {
             onOnboardingFinished()
             return
         }

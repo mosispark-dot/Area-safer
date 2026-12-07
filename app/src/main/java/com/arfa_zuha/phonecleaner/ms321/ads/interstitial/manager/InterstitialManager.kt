@@ -92,7 +92,18 @@ abstract class InterstitialManager {
         if (!com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp.mobileAdsInitialized.get()) {
             Log.d(TAG_ADS, "$adType -> loadAdMobInterstitial: MobileAds not initialized, initializing...")
             listener?.let { pendingLoadListeners.add(it) }
-            (context.applicationContext as? com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp)?.initializeMobileAdsSdk {
+            val app = context.applicationContext as? com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp
+            if (app == null) {
+                mainHandler.post { failPendingLoadListeners() }
+                return
+            }
+            app.initializeMobileAdsSdk(
+                onUnavailable = {
+                    // No consent or init failed: no ad can load, so answer the waiters now.
+                    Log.e(TAG_ADS, "$adType -> loadAdMobInterstitial: MobileAds unavailable")
+                    mainHandler.post { if (!isAdMobInterLoading) failPendingLoadListeners() }
+                }
+            ) {
                 mainHandler.post {
                     loadAdMobInterstitial(context, adType, interId, adEnable, isAppPurchased, isInternetConnected, null)
                 }
@@ -140,6 +151,13 @@ abstract class InterstitialManager {
             pendingLoadListeners.clear()
             callbacks.forEach { it.onResponse(false) }
         }
+    }
+
+    /** Answers every queued load listener with "not loaded" (main thread only). */
+    private fun failPendingLoadListeners() {
+        val callbacks = pendingLoadListeners.toList()
+        pendingLoadListeners.clear()
+        callbacks.forEach { it.onResponse(false) }
     }
 
     protected fun showInterstitial(

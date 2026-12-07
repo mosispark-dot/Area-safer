@@ -73,6 +73,16 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
                 _duplicateGroups.value = groups ?: emptyList()
+                // Only a scan that actually finished counts (not a timeout, error or cancel).
+                if (groups != null) {
+                    AnalyticsHelper.logDuplicateScanComplete(
+                        category = category.name.lowercase(),
+                        groupsFound = groups.size,
+                        durationMs = android.os.SystemClock.elapsedRealtime() - scanStartedAt
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
                 _duplicateGroups.value = emptyList()
@@ -80,11 +90,6 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
                 _scanProgressPercent.value = 100
                 _scanPhaseMessage.value = "Scan Complete"
                 _isLoading.value = false
-                AnalyticsHelper.logDuplicateScanComplete(
-                    category = category.name.lowercase(),
-                    groupsFound = _duplicateGroups.value.size,
-                    durationMs = android.os.SystemClock.elapsedRealtime() - scanStartedAt
-                )
             }
         }
     }
@@ -127,6 +132,7 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
             val groups = _duplicateGroups.value
             val context = getApplication<Application>().applicationContext
             var deletedCount = 0
+            var failedCount = 0
             var freedBytes = 0L
 
             val remainingGroups = mutableListOf<DuplicateGroup>()
@@ -135,21 +141,14 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
                 val remainingFiles = mutableListOf<DuplicateFile>()
                 for (file in group.files) {
                     if (file.isSelected) {
-                        try {
-                            if (file.path.isNotEmpty()) {
-                                val f = File(file.path)
-                                if (f.exists()) {
-                                    f.delete()
-                                }
-                            }
-                            if (file.uri != Uri.EMPTY) {
-                                context.contentResolver.delete(file.uri, null, null)
-                            }
-                        } catch (e: Exception) {
-                            e.printStackTrace()
+                        if (deleteFromDevice(context, file)) {
+                            deletedCount++
+                            freedBytes += file.size
+                        } else {
+                            // Still on the device (e.g. not ours to delete): keep it listed.
+                            failedCount++
+                            remainingFiles.add(file)
                         }
-                        deletedCount++
-                        freedBytes += file.size
                     } else {
                         remainingFiles.add(file)
                     }
@@ -160,7 +159,11 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             _duplicateGroups.value = remainingGroups
-            _statusMessage.value = "Successfully deleted $deletedCount clone files and freed ${formatBytes(freedBytes)}!"
+            _statusMessage.value = when {
+                failedCount == 0 -> "Successfully deleted $deletedCount clone files and freed ${formatBytes(freedBytes)}!"
+                deletedCount == 0 -> "Couldn't delete $failedCount file(s). Storage permission may be required."
+                else -> "Deleted $deletedCount clone files (${formatBytes(freedBytes)}). $failedCount file(s) couldn't be deleted."
+            }
             if (deletedCount > 0) {
                 AnalyticsHelper.logCleanAction("duplicate_delete", sizeFreedBytes = freedBytes, itemCount = deletedCount)
             }
@@ -180,19 +183,13 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val groups = _duplicateGroups.value
             val context = getApplication<Application>().applicationContext
-            
-            try {
-                if (file.path.isNotEmpty()) {
-                    val f = File(file.path)
-                    if (f.exists()) f.delete()
-                }
-                if (file.uri != Uri.EMPTY) {
-                    context.contentResolver.delete(file.uri, null, null)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
+
+            if (!deleteFromDevice(context, file)) {
+                // Still on the device (e.g. not ours to delete): keep it listed, don't claim success.
+                _statusMessage.value = "Couldn't delete file. Storage permission may be required."
+                return@launch
             }
-            
+
             val remainingGroups = groups.mapNotNull { group ->
                 val remainingFiles = group.files.filter { it.id != file.id }
                 if (remainingFiles.size > 1) group.copy(files = remainingFiles) else null
@@ -210,6 +207,35 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
             
             _statusMessage.value = "Successfully deleted file"
             AnalyticsHelper.logCleanAction("duplicate_delete", sizeFreedBytes = file.size, itemCount = 1)
+        }
+    }
+
+    /**
+     * Deletes [file] by path and through MediaStore, and reports whether it is really gone.
+     * Each attempt is separate, so a MediaStore SecurityException (a file the app doesn't own on
+     * Android 11+) doesn't hide a successful path delete, and vice versa.
+     */
+    private fun deleteFromDevice(context: Context, file: DuplicateFile): Boolean {
+        if (file.path.isNotEmpty()) {
+            try {
+                val f = File(file.path)
+                if (f.exists()) f.delete()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        var rowsDeleted = 0
+        if (file.uri != Uri.EMPTY) {
+            try {
+                rowsDeleted = context.contentResolver.delete(file.uri, null, null)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        return if (file.path.isNotEmpty()) {
+            try { !File(file.path).exists() } catch (e: Exception) { rowsDeleted > 0 }
+        } else {
+            rowsDeleted > 0
         }
     }
 

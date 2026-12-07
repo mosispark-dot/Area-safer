@@ -57,6 +57,9 @@ class FunsolBillingManager(
     @Volatile private var purchaseFlowInFlight = false
     // The Activity the current billingHelper was constructed with.
     private var helperHost: WeakReference<Activity>? = null
+    // Set when Play answers OFFER_NOT_EXIST (trial not configured / already used by this
+    // account). From then on, for this process, the trial offer is never requested again.
+    @Volatile private var trialOfferRejected = false
 
     private val _isPremium = MutableStateFlow(prefs.isAppPurchased)
     val isPremium: StateFlow<Boolean> = _isPremium.asStateFlow()
@@ -183,12 +186,16 @@ class FunsolBillingManager(
         // shows the real recurring price and a plain "Subscribe" button the user must tap.
         if (error == ErrorType.OFFER_NOT_EXIST) {
             Log.w(TAG, "OFFER_NOT_EXIST: trial unavailable, showing base plan for explicit user choice")
+            trialOfferRejected = true
             _trialInfo.value = _trialInfo.value.copy(offerId = null, hasFreeTrial = false)
         }
     }
 
     fun checkPremiumStatus() {
         val helper = billingHelper ?: return
+        // Before the client is ready, purchases aren't loaded and "not premium" would be a
+        // false negative that wipes the persisted flag; onClientReady() checks again.
+        if (!_isBillingReady.value) return
         try {
             val premium = helper.isPremiumUser || helper.isSubsPremiumUser()
             _isPremium.value = premium
@@ -214,7 +221,18 @@ class FunsolBillingManager(
     }
 
     fun updateTrialInfo() {
-        _trialInfo.value = getWeeklySubscriptionInfo()
+        _trialInfo.value = effectiveTrialInfo()
+    }
+
+    /** Play's offer details, minus the trial if Play already rejected the trial offer. */
+    private fun effectiveTrialInfo(): SubscriptionTrialInfo {
+        val info = getWeeklySubscriptionInfo()
+        return if (trialOfferRejected) info.copy(offerId = null, hasFreeTrial = false) else info
+    }
+
+    /** Clears the last billing error once the UI has shown it (or when a paywall opens). */
+    fun clearLastError() {
+        _lastError.value = null
     }
 
     /**
@@ -363,7 +381,9 @@ class FunsolBillingManager(
             return
         }
 
-        val info = getWeeklySubscriptionInfo()
+        // Same view the paywall shows: once Play rejected the trial, buy the base plan only.
+        val info = effectiveTrialInfo()
+        _trialInfo.value = info
         Log.i(TAG, "Subscribing with trial: basePlanId=${info.basePlanId}, offerId=${info.offerId}, hasFreeTrial=${info.hasFreeTrial}")
 
         purchaseFlowInFlight = true
@@ -376,8 +396,15 @@ class FunsolBillingManager(
                 helper.subscribe(activity, info.basePlanId)
             }
         } catch (e: Exception) {
+            // No purchase sheet opened, so no result will arrive for this attempt.
+            purchaseFlowInFlight = false
             Log.e(TAG, "Error launching subscription flow for trial", e)
         }
+    }
+
+    /** Call when the paywall leaves: any purchase result after this isn't from its flow. */
+    fun endPurchaseFlow() {
+        purchaseFlowInFlight = false
     }
 
     /**

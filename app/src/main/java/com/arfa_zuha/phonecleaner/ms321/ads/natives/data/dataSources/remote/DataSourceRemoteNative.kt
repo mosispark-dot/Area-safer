@@ -21,7 +21,17 @@ class DataSourceRemoteNative(private val context: Context) {
     fun fetchNativeAd(adKey: String, adId: String, callback: (ItemNativeAd?) -> Unit) {
         if (!com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp.mobileAdsInitialized.get()) {
             Log.d(TAG_ADS, "$adKey -> fetchNativeAd: MobileAds not initialized, initializing...")
-            (context.applicationContext as? com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp)?.initializeMobileAdsSdk {
+            val app = context.applicationContext as? com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp
+            if (app == null) {
+                mainHandler.post { callback.invoke(null) }
+                return
+            }
+            app.initializeMobileAdsSdk(
+                onUnavailable = {
+                    Log.e(TAG_ADS, "$adKey -> fetchNativeAd: MobileAds unavailable (no consent or init failed)")
+                    mainHandler.post { callback.invoke(null) }
+                }
+            ) {
                 mainHandler.post { fetchNativeAd(adKey, adId, callback) }
             }
             return
