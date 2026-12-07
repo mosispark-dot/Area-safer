@@ -1,5 +1,6 @@
 package com.arfa_zuha.phonecleaner.ms321
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -12,6 +13,7 @@ import androidx.activity.viewModels
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -36,11 +38,23 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arfa_zuha.phonecleaner.ms321.ads.AdLoadingDialog
+import com.arfa_zuha.phonecleaner.ms321.ads.BannerAdCard
+import com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper
+import com.arfa_zuha.phonecleaner.ms321.ads.banner.presentation.enums.BannerAdKey
+import com.arfa_zuha.phonecleaner.ms321.ads.interstitial.callbacks.InterstitialOnLoadCallBack
+import com.arfa_zuha.phonecleaner.ms321.ads.interstitial.callbacks.InterstitialOnShowCallBack
+import com.arfa_zuha.phonecleaner.ms321.ads.interstitial.enums.InterAdKey
+import com.arfa_zuha.phonecleaner.ms321.billing.FunsolBillingManager
+import com.arfa_zuha.phonecleaner.ms321.di.DIComponent
+import org.koin.android.ext.android.inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import com.arfa_zuha.phonecleaner.ms321.ui.components.AppNavigationDrawer
 import com.arfa_zuha.phonecleaner.ms321.ui.screens.AppManagerScreen
-import com.arfa_zuha.phonecleaner.ms321.ui.screens.AppUninstallerScreen
 import com.arfa_zuha.phonecleaner.ms321.ui.screens.AppUsageScreen
 import com.arfa_zuha.phonecleaner.ms321.ui.screens.BatteryOptimizerScreen
 import com.arfa_zuha.phonecleaner.ms321.ui.screens.CacheCleanerScreen
@@ -56,7 +70,6 @@ import com.arfa_zuha.phonecleaner.ms321.viewmodel.AppUsageViewModel
 import com.arfa_zuha.phonecleaner.ms321.viewmodel.CleanerViewModel
 import com.arfa_zuha.phonecleaner.ms321.viewmodel.DuplicateViewModel
 import com.arfa_zuha.phonecleaner.ms321.viewmodel.FileManagerViewModel
-import com.arfa_zuha.phonecleaner.ms321.viewmodel.UninstallerViewModel
 import kotlinx.coroutines.launch
 
 sealed class Screen(val route: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
@@ -65,7 +78,6 @@ sealed class Screen(val route: String, val title: String, val icon: androidx.com
     object Compression : Screen("compression", "Compress", Icons.Default.FolderZip)
     object Battery : Screen("battery", "Battery", Icons.Default.BatteryChargingFull)
     object Duplicates : Screen("duplicates", "Duplicates", Icons.Default.CopyAll)
-    object Uninstaller : Screen("uninstaller", "Uninstaller", Icons.Default.InstallMobile)
     object Apps : Screen("apps", "Unused Apps", Icons.Default.PhoneAndroid)
     object AppUsage : Screen("app_usage", "App Usage", Icons.Default.BarChart)
     object FileManager : Screen("file_manager", "Files", Icons.Default.Folder)
@@ -73,31 +85,152 @@ sealed class Screen(val route: String, val title: String, val icon: androidx.com
 }
 
 class MainActivity : ComponentActivity() {
+    private val billingManager: FunsolBillingManager by inject()
     private val viewModel: CleanerViewModel by viewModels()
     private val duplicateViewModel: DuplicateViewModel by viewModels()
-    private val uninstallerViewModel: UninstallerViewModel by viewModels()
     private val appUsageViewModel: AppUsageViewModel by viewModels()
     private val fileManagerViewModel: FileManagerViewModel by viewModels()
 
+    override fun onResume() {
+        super.onResume()
+        // Permissions are granted in system Settings; detect grants when the user comes back.
+        AnalyticsHelper.checkPermissionChanges(this)
+    }
+
+    override fun onDestroy() {
+        // Free the billing client bound to this Activity (re-bound on recreation in onCreate).
+        billingManager.releaseIfHost(this)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Sole owner of the billing connection (InAppScreen runs inside this Activity and reuses it).
+        billingManager.initialize(this)
+        val appDi = DIComponent()
+        appDi.appOpenAdManager.isSplash = false
+        appDi.appOpenAdManager.loadAppOpen()
         enableEdgeToEdge()
         setContent {
             PhoneCleanerTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 val compressionState by viewModel.compressionState.collectAsState()
                 val batteryState by viewModel.batteryState.collectAsState()
-                val uninstallerState by uninstallerViewModel.uiState.collectAsState()
                 var currentScreen by remember { mutableStateOf<Screen>(Screen.Dashboard) }
 
                 val context = LocalContext.current
+                val activity = context as? Activity
+                val diComponent = remember { DIComponent() }
                 val prefs = remember { context.getSharedPreferences("sky_clean_prefs", Context.MODE_PRIVATE) }
                 var isOnboardingCompleted by remember { mutableStateOf(prefs.getBoolean("onboarding_completed", false)) }
-                var showSplash by remember { mutableStateOf(true) }
+                var showSplash by remember { mutableStateOf(false) }
                 var showPaywall by remember { mutableStateOf(false) }
+                // Analytics: which entry point opened the paywall.
+                var paywallSource by remember { mutableStateOf(AnalyticsHelper.Source.DASHBOARD) }
+
+                val isUserPremium by billingManager.isPremium.collectAsState()
+                val isPremium = isUserPremium || diComponent.sharedPreferenceUtils.isAppPurchased
+
+                var isHomeBannerOn by remember { mutableStateOf(diComponent.sharedPreferenceUtils.bannerHome) }
+                DisposableEffect(Unit) {
+                    val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                        if (key == diComponent.sharedPreferenceUtils.bannerHomeKey) {
+                            isHomeBannerOn = diComponent.sharedPreferenceUtils.bannerHome
+                        }
+                    }
+                    diComponent.sharedPreferenceUtils.sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+                    onDispose {
+                        diComponent.sharedPreferenceUtils.sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener)
+                    }
+                }
 
                 val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
                 val coroutineScope = rememberCoroutineScope()
+
+                var isHomeAdInFlight by remember { mutableStateOf(false) }
+                var isHomeAdLoadingDialogVisible by remember { mutableStateOf(false) }
+                var homeAdTimeoutJob by remember { mutableStateOf<Job?>(null) }
+                // Latest user intent received while an ad was in flight; runs when the ad finishes.
+                var pendingHomeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+                fun navigateWithHomeAd(action: () -> Unit) {
+                    if (isHomeAdInFlight) {
+                        // Don't drop the tap: remember it (latest wins) and run it after the ad.
+                        pendingHomeAction = action
+                        return
+                    }
+
+                    val adPrefs = diComponent.sharedPreferenceUtils
+                    val isPremium = billingManager.isPremium.value || adPrefs.isAppPurchased
+
+                    // No consent -> no ad can load; don't make the user sit through the 8 s timeout.
+                    val canRequestAds = com.google.android.ump.UserMessagingPlatform
+                        .getConsentInformation(context).canRequestAds()
+
+                    if (activity == null || isPremium || !adPrefs.interHome || !canRequestAds) {
+                        action()
+                        return
+                    }
+
+                    val nth = adPrefs.interHomeClickCount
+                    val tally = adPrefs.interHomeClickTally + 1
+                    adPrefs.interHomeClickTally = tally
+
+                    // Show ad on first click, and then on counter (every Nth click from remote config)
+                    val shouldShowAd = tally == 1 || (nth > 0 && (tally - 1) % nth == 0)
+                    if (!shouldShowAd) {
+                        action()
+                        return
+                    }
+
+                    isHomeAdInFlight = true
+                    isHomeAdLoadingDialogVisible = true
+                    var hasNavigated = false
+
+                    fun dismissDialogOnly() {
+                        isHomeAdLoadingDialogVisible = false
+                        homeAdTimeoutJob?.cancel()
+                    }
+
+                    fun navigateOnce() {
+                        if (hasNavigated) return
+                        hasNavigated = true
+                        isHomeAdInFlight = false
+                        dismissDialogOnly()
+                        val toRun = pendingHomeAction ?: action
+                        pendingHomeAction = null
+                        toRun()
+                    }
+
+                    homeAdTimeoutJob = coroutineScope.launch {
+                        delay(8_000L)
+                        navigateOnce()
+                    }
+
+                    diComponent.interstitialAdsConfig.loadInterstitialAd(
+                        InterAdKey.HomeInter,
+                        object : InterstitialOnLoadCallBack {
+                            override fun onResponse(successfullyLoaded: Boolean) {
+                                if (hasNavigated) return
+
+                                if (successfullyLoaded) {
+                                    diComponent.interstitialAdsConfig.showInterstitialAd(
+                                        activity,
+                                        InterAdKey.HomeInter,
+                                        object : InterstitialOnShowCallBack {
+                                            override fun onAdShowedFullScreenContent() = dismissDialogOnly()
+                                            override fun onAdImpression() = dismissDialogOnly()
+                                            override fun onAdDismissedFullScreenContent() = navigateOnce()
+                                            override fun onAdFailedToShow() = navigateOnce()
+                                        }
+                                    )
+                                } else {
+                                    navigateOnce()
+                                }
+                            }
+                        }
+                    )
+                }
 
                 if (showSplash) {
                     SplashScreen(
@@ -108,21 +241,22 @@ class MainActivity : ComponentActivity() {
                         onOnboardingFinished = {
                             prefs.edit().putBoolean("onboarding_completed", true).apply()
                             isOnboardingCompleted = true
+                            paywallSource = AnalyticsHelper.Source.ONBOARDING
                             showPaywall = true // Show paywall right after onboarding
                         }
                     )
-                } else if (showPaywall && !com.arfa_zuha.phonecleaner.ms321.billing.BillingHelper.getInstance(context).isPremium.collectAsState().value) {
-                    com.arfa_zuha.phonecleaner.ms321.ui.screens.PaywallScreen(
-                        onDismiss = { showPaywall = false }
+                } else if (showPaywall && !billingManager.isPremium.collectAsState().value && !diComponent.sharedPreferenceUtils.isAppPurchased) {
+                    com.arfa_zuha.phonecleaner.ms321.ui.screens.InAppScreen(
+                        onBack = { showPaywall = false },
+                        billingManager = billingManager,
+                        source = paywallSource
                     )
                 } else {
                     BackHandler(enabled = currentScreen != Screen.Dashboard) {
                         if (currentScreen == Screen.MediaCategory) {
                             currentScreen = Screen.FileManager
                         } else {
-                            com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper.showAdWithCooldown(this@MainActivity) {
-                                currentScreen = Screen.Dashboard
-                            }
+                            navigateWithHomeAd { currentScreen = Screen.Dashboard }
                         }
                     }
 
@@ -143,16 +277,11 @@ class MainActivity : ComponentActivity() {
                                     currentScreen = currentScreen,
                                     onNavigate = { screen ->
                                         coroutineScope.launch { drawerState.close() }
-                                        if (screen == Screen.Cleaner) {
-                                            com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper.showAd(this@MainActivity) {
-                                                currentScreen = Screen.Cleaner
-                                            }
-                                        } else {
-                                            currentScreen = screen
-                                        }
+                                        currentScreen = screen
                                     },
                                     onOpenPaywall = {
                                         coroutineScope.launch { drawerState.close() }
+                                        paywallSource = AnalyticsHelper.Source.DRAWER
                                         showPaywall = true
                                     },
                                     onRateUs = {
@@ -180,53 +309,86 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxSize()
                                 .statusBarsPadding(),
                             bottomBar = {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .navigationBarsPadding(),
-                                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                                    color = Color.White,
-                                    shadowElevation = 14.dp,
-                                    border = BorderStroke(1.dp, Color(0xFFE2E8F0))
-                                ) {
-                                    Row(
+                                // Duplicates has its own Delete/Share bar that must sit at the very bottom.
+                                if (currentScreen != Screen.MediaCategory && currentScreen != Screen.Duplicates) {
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(68.dp)
-                                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceAround,
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .background(Color.White)
+                                            .navigationBarsPadding()
                                     ) {
-                                        // 1. HOME BUTTON (Large, highly visible round button + Home text)
-                                        RoundBottomNavItem(
-                                            title = "Home",
-                                            icon = Icons.Default.Home,
-                                            selected = currentScreen == Screen.Dashboard,
-                                            accentColor = Color(0xFF2563EB),
-                                            onClick = { currentScreen = Screen.Dashboard }
-                                        )
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                                            color = Color.White,
+                                            shadowElevation = 14.dp,
+                                            border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(76.dp)
+                                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.SpaceAround,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                // 1. HOME BUTTON (Large, highly visible round button + Home text)
+                                                RoundBottomNavItem(
+                                                    title = "Home",
+                                                    icon = Icons.Default.Home,
+                                                    selected = currentScreen == Screen.Dashboard,
+                                                    accentColor = Color(0xFF2563EB),
+                                                    onClick = {
+                                                        if (currentScreen != Screen.Dashboard) {
+                                                            navigateWithHomeAd { currentScreen = Screen.Dashboard }
+                                                        }
+                                                    }
+                                                )
 
-                                        // 2. JUNK BUTTON (Large, highly visible round button + Junk text)
-                                        RoundBottomNavItem(
-                                            title = "Junk",
-                                            icon = Icons.Default.CleaningServices,
-                                            selected = currentScreen == Screen.Cleaner,
-                                            accentColor = Color(0xFF10B981),
-                                            onClick = {
-                                                com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper.showAd(this@MainActivity) {
-                                                    currentScreen = Screen.Cleaner
-                                                }
+                                                // 2. JUNK BUTTON (Large, highly visible round button + Junk text)
+                                                RoundBottomNavItem(
+                                                    title = "Junk",
+                                                    icon = Icons.Default.CleaningServices,
+                                                    selected = currentScreen == Screen.Cleaner,
+                                                    accentColor = Color(0xFF10B981),
+                                                    onClick = {
+                                                        if (currentScreen != Screen.Cleaner) {
+                                                            navigateWithHomeAd { currentScreen = Screen.Cleaner }
+                                                        }
+                                                    }
+                                                )
+
+                                                // 3. FILES BUTTON (Large, highly visible round button + Files text)
+                                                RoundBottomNavItem(
+                                                    title = "Files",
+                                                    icon = Icons.Default.Folder,
+                                                    selected = currentScreen == Screen.FileManager,
+                                                    accentColor = Color(0xFF2563EB),
+                                                    onClick = {
+                                                        if (currentScreen != Screen.FileManager) {
+                                                            navigateWithHomeAd { currentScreen = Screen.FileManager }
+                                                        }
+                                                    }
+                                                )
                                             }
-                                        )
+                                        }
 
-                                        // 3. FILES BUTTON (Large, highly visible round button + Files text)
-                                        RoundBottomNavItem(
-                                            title = "Files",
-                                            icon = Icons.Default.Folder,
-                                            selected = currentScreen == Screen.FileManager,
-                                            accentColor = Color(0xFF2563EB),
-                                            onClick = { currentScreen = Screen.FileManager }
-                                        )
+                                        // Adaptive Banner Ad below the navigation bar on all three tabs
+                                        if (!isPremium && isHomeBannerOn) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(Color.White)
+                                                    .padding(horizontal = 6.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                BannerAdCard(
+                                                    bannerAdKey = BannerAdKey.HOME,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -237,87 +399,97 @@ class MainActivity : ComponentActivity() {
                                     .padding(innerPadding)
                             ) {
                                 when (currentScreen) {
-                                    Screen.Dashboard -> DashboardScreen(
-                                        uiState = uiState,
-                                        viewModel = viewModel,
-                                        onNavigateToCleaner = {
-                                            com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper.showAd(this@MainActivity) {
-                                                currentScreen = Screen.Cleaner
-                                            }
-                                        },
-                                        onNavigateToApps = {
-                                            com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper.showAd(this@MainActivity) {
-                                                currentScreen = Screen.Apps
-                                            }
-                                        },
-                                        onNavigateToCompression = {
-                                            com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper.showAd(this@MainActivity) {
-                                                currentScreen = Screen.Compression
-                                            }
-                                        },
-                                        onNavigateToBattery = {
-                                            com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper.showAd(this@MainActivity) {
-                                                currentScreen = Screen.Battery
-                                            }
-                                        },
-                                        onNavigateToDuplicates = {
-                                            com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper.showAd(this@MainActivity) {
-                                                currentScreen = Screen.Duplicates
-                                            }
-                                        },
-                                        onNavigateToUninstaller = {
-                                            com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper.showAd(this@MainActivity) {
-                                                currentScreen = Screen.Uninstaller
-                                            }
-                                        },
-                                        onNavigateToAppUsage = { currentScreen = Screen.AppUsage },
-                                        onNavigateToFileManager = { currentScreen = Screen.FileManager },
-                                        onNavigateToMediaCategory = { mediaType ->
-                                            fileManagerViewModel.setMediaType(mediaType)
-                                            currentScreen = Screen.MediaCategory
-                                        },
-                                        onNavigateToPaywall = { showPaywall = true },
-                                        onOpenDrawer = { coroutineScope.launch { drawerState.open() } }
-                                    )
+                                    Screen.Dashboard -> {
+                                        DashboardScreen(
+                                            uiState = uiState,
+                                            viewModel = viewModel,
+                                            onNavigateToCleaner = {
+                                                navigateWithHomeAd { currentScreen = Screen.Cleaner }
+                                            },
+                                            onNavigateToApps = {
+                                                navigateWithHomeAd { currentScreen = Screen.Apps }
+                                            },
+                                            onNavigateToCompression = {
+                                                navigateWithHomeAd { currentScreen = Screen.Compression }
+                                            },
+                                            onNavigateToBattery = {
+                                                navigateWithHomeAd { currentScreen = Screen.Battery }
+                                            },
+                                            onNavigateToDuplicates = {
+                                                navigateWithHomeAd { currentScreen = Screen.Duplicates }
+                                            },
+                                            onNavigateToAppUsage = {
+                                                navigateWithHomeAd { currentScreen = Screen.AppUsage }
+                                            },
+                                            onNavigateToFileManager = {
+                                                navigateWithHomeAd { currentScreen = Screen.FileManager }
+                                            },
+                                            onNavigateToMediaCategory = { mediaType ->
+                                                navigateWithHomeAd {
+                                                    fileManagerViewModel.setMediaType(mediaType)
+                                                    currentScreen = Screen.MediaCategory
+                                                }
+                                            },
+                                            onNavigateToPaywall = {
+                                                paywallSource = AnalyticsHelper.Source.DASHBOARD
+                                                showPaywall = true
+                                            },
+                                            onOpenDrawer = { coroutineScope.launch { drawerState.open() } }
+                                        )
+                                    }
                                     Screen.Cleaner -> CacheCleanerScreen(
                                         uiState = uiState,
                                         viewModel = viewModel,
-                                        onBackClick = { currentScreen = Screen.Dashboard }
+                                        onBackClick = {
+                                            navigateWithHomeAd { currentScreen = Screen.Dashboard }
+                                        },
+                                        // Clean is the core action: run it immediately, never
+                                        // behind an interstitial. Ads stay on navigation only.
+                                        onCleanClick = { action -> action() }
                                     )
                                     Screen.Compression -> CompressionScreen(
                                         compressionState = compressionState,
                                         viewModel = viewModel,
-                                        onBackClick = { currentScreen = Screen.Dashboard }
+                                        onBackClick = {
+                                            navigateWithHomeAd { currentScreen = Screen.Dashboard }
+                                        }
                                     )
                                     Screen.Battery -> BatteryOptimizerScreen(
                                         batteryState = batteryState,
                                         viewModel = viewModel,
-                                        onBackClick = { currentScreen = Screen.Dashboard }
+                                        onBackClick = {
+                                            navigateWithHomeAd { currentScreen = Screen.Dashboard }
+                                        }
                                     )
                                     Screen.Duplicates -> DuplicateScreen(
                                         viewModel = duplicateViewModel,
-                                        onBackClick = { currentScreen = Screen.Dashboard }
-                                    )
-                                    Screen.Uninstaller -> AppUninstallerScreen(
-                                        uiState = uninstallerState,
-                                        viewModel = uninstallerViewModel,
-                                        onBackClick = { currentScreen = Screen.Dashboard }
+                                        onBackClick = {
+                                            navigateWithHomeAd { currentScreen = Screen.Dashboard }
+                                        }
                                     )
                                     Screen.Apps -> AppManagerScreen(
                                         uiState = uiState,
                                         viewModel = viewModel,
-                                        onBackClick = { currentScreen = Screen.Dashboard }
+                                        onBackClick = {
+                                            navigateWithHomeAd { currentScreen = Screen.Dashboard }
+                                        }
                                     )
                                     Screen.AppUsage -> AppUsageScreen(
                                         viewModel = appUsageViewModel,
-                                        onBackClick = { currentScreen = Screen.Dashboard }
+                                        onBackClick = {
+                                            navigateWithHomeAd { currentScreen = Screen.Dashboard }
+                                        }
                                     )
                                     Screen.FileManager -> FileManagerDashboard(
                                         viewModel = fileManagerViewModel,
-                                        onNavigateBack = { currentScreen = Screen.Dashboard },
+                                        onNavigateBack = {
+                                            navigateWithHomeAd { currentScreen = Screen.Dashboard }
+                                        },
                                         onCategoryClick = { mediaType ->
-                                            fileManagerViewModel.setMediaType(mediaType)
-                                            currentScreen = Screen.MediaCategory
+                                            navigateWithHomeAd {
+                                                fileManagerViewModel.setMediaType(mediaType)
+                                                currentScreen = Screen.MediaCategory
+                                            }
                                         }
                                     )
                                     Screen.MediaCategory -> MediaCategoryScreen(
@@ -328,6 +500,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+
+                if (isHomeAdLoadingDialogVisible) {
+                    AdLoadingDialog()
                 }
             }
         }
@@ -434,26 +610,28 @@ private fun RowScope.RoundBottomNavItem(
             shadowElevation = if (selected) 3.dp else 0.dp,
             modifier = Modifier
                 .scale(scale)
-                .size(44.dp)
+                .size(40.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = title,
                     tint = if (selected) accentColor else Color(0xFF475569),
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(3.dp))
 
-        // Large, crisp, bold title text
+        // Large, crisp, bold title text fully visible
         Text(
             text = title,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
-            color = if (selected) accentColor else Color(0xFF334155)
+            color = if (selected) accentColor else Color(0xFF334155),
+            textAlign = TextAlign.Center,
+            maxLines = 1
         )
     }
 }

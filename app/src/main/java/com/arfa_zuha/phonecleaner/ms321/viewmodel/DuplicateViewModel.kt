@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper
 import com.arfa_zuha.phonecleaner.ms321.data.DuplicateFile
 import com.arfa_zuha.phonecleaner.ms321.data.DuplicateGroup
 import com.arfa_zuha.phonecleaner.ms321.data.FileCategory
@@ -62,6 +63,7 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
             _currentCategory.value = category
             _scanProgressPercent.value = 5
             _scanPhaseMessage.value = "Starting ${category.label} Scanner..."
+            val scanStartedAt = android.os.SystemClock.elapsedRealtime()
 
             try {
                 val groups = withTimeoutOrNull(180000L) {
@@ -78,6 +80,11 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
                 _scanProgressPercent.value = 100
                 _scanPhaseMessage.value = "Scan Complete"
                 _isLoading.value = false
+                AnalyticsHelper.logDuplicateScanComplete(
+                    category = category.name.lowercase(),
+                    groupsFound = _duplicateGroups.value.size,
+                    durationMs = android.os.SystemClock.elapsedRealtime() - scanStartedAt
+                )
             }
         }
     }
@@ -115,7 +122,7 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
         _duplicateGroups.value = updatedGroups
     }
 
-    fun deleteSelectedFiles(onFinished: (() -> Unit)? = null) {
+    fun deleteSelectedFiles() {
         viewModelScope.launch {
             val groups = _duplicateGroups.value
             val context = getApplication<Application>().applicationContext
@@ -154,6 +161,9 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
 
             _duplicateGroups.value = remainingGroups
             _statusMessage.value = "Successfully deleted $deletedCount clone files and freed ${formatBytes(freedBytes)}!"
+            if (deletedCount > 0) {
+                AnalyticsHelper.logCleanAction("duplicate_delete", sizeFreedBytes = freedBytes, itemCount = deletedCount)
+            }
 
             if (_selectedGroup.value != null) {
                 val updatedSelectedGroup = remainingGroups.find { it.hash == _selectedGroup.value!!.hash }
@@ -163,7 +173,6 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
                     _selectedGroup.value = updatedSelectedGroup
                 }
             }
-            onFinished?.invoke()
         }
     }
 
@@ -200,6 +209,7 @@ class DuplicateViewModel(application: Application) : AndroidViewModel(applicatio
             }
             
             _statusMessage.value = "Successfully deleted file"
+            AnalyticsHelper.logCleanAction("duplicate_delete", sizeFreedBytes = file.size, itemCount = 1)
         }
     }
 

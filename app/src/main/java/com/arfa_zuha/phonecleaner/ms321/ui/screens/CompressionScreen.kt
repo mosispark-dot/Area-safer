@@ -1,6 +1,5 @@
 package com.arfa_zuha.phonecleaner.ms321.ui.screens
 
-import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,14 +25,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper
-import com.arfa_zuha.phonecleaner.ms321.ads.MediumRectangleAd
 import com.arfa_zuha.phonecleaner.ms321.data.CompressionType
 import com.arfa_zuha.phonecleaner.ms321.viewmodel.CleanerViewModel
 import com.arfa_zuha.phonecleaner.ms321.viewmodel.CompressionUiState
@@ -45,8 +41,6 @@ fun CompressionScreen(
     viewModel: CleanerViewModel,
     onBackClick: () -> Unit = {}
 ) {
-    val context = LocalContext.current
-    val activity = context as? Activity
     
     // Multiple File Picker Launcher
     val multipleFilePickerLauncher = rememberLauncherForActivityResult(
@@ -272,11 +266,6 @@ fun CompressionScreen(
                 }
             }
 
-        // Show Medium Rectangle Ad when no file is selected
-        if (selectedCount == 0) {
-            MediumRectangleAd(modifier = Modifier.padding(top = 10.dp))
-        }
-
         // Compression Level Slider (When file(s) selected)
         if (selectedCount > 0 && compressionState.result == null) {
             Card(
@@ -501,13 +490,7 @@ fun CompressionScreen(
 
                         Button(
                             onClick = {
-                                if (activity != null) {
-                                    InterstitialAdHelper.showAd(activity) {
-                                        viewModel.resetCompression()
-                                    }
-                                } else {
-                                    viewModel.resetCompression()
-                                }
+                                viewModel.resetCompression()
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)

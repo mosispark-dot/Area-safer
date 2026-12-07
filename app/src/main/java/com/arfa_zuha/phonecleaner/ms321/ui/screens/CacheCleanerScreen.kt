@@ -1,6 +1,5 @@
 package com.arfa_zuha.phonecleaner.ms321.ui.screens
 
-import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -33,13 +32,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper
-import com.arfa_zuha.phonecleaner.ms321.ads.NativeBannerAd
 import com.arfa_zuha.phonecleaner.ms321.viewmodel.CleanerUiState
 import com.arfa_zuha.phonecleaner.ms321.viewmodel.CleanerViewModel
 
@@ -47,10 +43,9 @@ import com.arfa_zuha.phonecleaner.ms321.viewmodel.CleanerViewModel
 fun CacheCleanerScreen(
     uiState: CleanerUiState,
     viewModel: CleanerViewModel,
-    onBackClick: () -> Unit = {}
+    onBackClick: () -> Unit = {},
+    onCleanClick: (() -> Unit) -> Unit = { it() }
 ) {
-    val context = LocalContext.current
-    val activity = context as? Activity
     val storage = uiState.storageInfo
     val cacheSize = storage?.cacheBytes ?: 0L
 
@@ -204,10 +199,8 @@ fun CacheCleanerScreen(
             Surface(
                 onClick = {
                     if (!isCleaning && !isAlreadyClean) {
-                        viewModel.clearJunkFiles {
-                            activity?.let { act ->
-                                InterstitialAdHelper.showAd(act) {}
-                            }
+                        onCleanClick {
+                            viewModel.clearJunkFiles()
                         }
                     }
                 },
@@ -347,8 +340,6 @@ fun CacheCleanerScreen(
                     }
                 }
             }
-
-            NativeBannerAd(modifier = Modifier.padding(top = 6.dp))
 
             AnimatedVisibility(visible = uiState.statusMessage != null) {
                 if (uiState.statusMessage != null) {

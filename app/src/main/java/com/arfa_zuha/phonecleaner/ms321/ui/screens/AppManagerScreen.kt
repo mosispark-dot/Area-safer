@@ -1,14 +1,20 @@
 package com.arfa_zuha.phonecleaner.ms321.ui.screens
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -17,7 +23,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import com.arfa_zuha.phonecleaner.ms321.R
+import com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +41,8 @@ import com.arfa_zuha.phonecleaner.ms321.data.AppInfoItem
 import com.arfa_zuha.phonecleaner.ms321.data.AppUsageRepository
 import com.arfa_zuha.phonecleaner.ms321.viewmodel.CleanerUiState
 import com.arfa_zuha.phonecleaner.ms321.viewmodel.CleanerViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -219,6 +233,7 @@ fun AppManagerScreen(
                         }
                         Button(
                             onClick = {
+                                AnalyticsHelper.logPermissionRequest(AnalyticsHelper.Permission.USAGE, source = "apps")
                                 try {
                                     val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                                     context.startActivity(intent)
@@ -249,6 +264,7 @@ fun AppManagerScreen(
                         selected = selectedCategory == category,
                         onClick = {
                             if (category == AppCategoryFilter.UNUSED_6_MONTHS && !hasPermission) {
+                                AnalyticsHelper.logPermissionRequest(AnalyticsHelper.Permission.USAGE, source = "apps_unused_filter")
                                 try {
                                     context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                                 } catch (e: Exception) {
@@ -291,9 +307,6 @@ fun AppManagerScreen(
                     .height(42.dp)
             )
 
-            // Native AdMob Banner Ad
-            com.arfa_zuha.phonecleaner.ms321.ads.NativeBannerAd(modifier = Modifier.padding(vertical = 2.dp))
-
             // List View Content with Maximum Vertical Space
             if (uiState.isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -323,6 +336,15 @@ fun AppManagerScreen(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    // Without QUERY_ALL_PACKAGES, Android 11+ only exposes apps matching the
+                    // manifest <queries> (launcher apps), so say so instead of implying "all apps".
+                    item(key = "visibility_note") {
+                        Text(
+                            text = stringResource(R.string.app_list_visibility_note),
+                            fontSize = 10.5.sp,
+                            color = Color.Gray
+                        )
+                    }
                     items(filteredApps, key = { it.packageName }) { app ->
                         AppItemCard(
                             app = app,
@@ -555,3 +577,74 @@ fun AppItemCard(
         }
     }
 }
+
+@Composable
+fun AsyncAppIcon(
+    packageName: String,
+    appName: String,
+    modifier: Modifier = Modifier,
+    fallbackDrawable: Drawable? = null
+) {
+    val context = LocalContext.current
+    var imageBitmap by remember(packageName) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(packageName) {
+        withContext(Dispatchers.IO) {
+            try {
+                val drawable = fallbackDrawable ?: if (packageName.isNotEmpty()) {
+                    context.packageManager.getApplicationIcon(packageName)
+                } else null
+
+                if (drawable != null) {
+                    val bmp = Bitmap.createBitmap(
+                        drawable.intrinsicWidth.coerceAtLeast(1),
+                        drawable.intrinsicHeight.coerceAtLeast(1),
+                        Bitmap.Config.ARGB_8888
+                    )
+                    val canvas = Canvas(bmp)
+                    drawable.setBounds(0, 0, canvas.width, canvas.height)
+                    drawable.draw(canvas)
+                    imageBitmap = bmp.asImageBitmap()
+                }
+            } catch (e: Exception) {
+                // ignore
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (imageBitmap != null) {
+            Image(
+                bitmap = imageBitmap!!,
+                contentDescription = appName,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(2.dp)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Android,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+
+
+

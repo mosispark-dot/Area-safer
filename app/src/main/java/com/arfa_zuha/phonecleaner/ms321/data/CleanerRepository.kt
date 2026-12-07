@@ -191,6 +191,9 @@ class CleanerRepository(private val context: Context) {
 
     suspend fun getInstalledApps(): List<AppInfoItem> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
+        // QUERY_ALL_PACKAGES is intentionally not requested (Google Play restricts it). On
+        // Android 11+ this therefore returns only packages visible via the manifest <queries>
+        // (apps with a launcher icon) plus system-visible ones; AppManagerScreen notes this.
         val packages = pm.getInstalledPackages(PackageManager.GET_META_DATA)
         val appList = mutableListOf<AppInfoItem>()
 

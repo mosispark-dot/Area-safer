@@ -1,5 +1,5 @@
 [versions]
-agp = "9.3.2"
+agp = "9.2.1"
 coreKtx = "1.19.0"
 junit = "4.13.2"
 junitVersion = "1.3.0"
@@ -10,6 +10,9 @@ kotlin = "2.2.10"
 composeBom = "2026.02.01"
 googleGmsServices = "4.4.2"
 firebaseBom = "33.4.0"
+koinAndroid = "4.1.1"
+billing = "9.1.0"
+funsolBilling = "v2.1.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -28,6 +31,10 @@ androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-te
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-analytics = { group = "com.google.firebase", name = "firebase-analytics" }
+koin-android = { group = "io.insert-koin", name = "koin-android", version.ref = "koinAndroid" }
+koin-compose = { group = "io.insert-koin", name = "koin-androidx-compose", version.ref = "koinAndroid" }
+billing-ktx = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "billing" }
+funsol-billing = { group = "com.github.Funsol-Projects", name = "Funsol-Billing-Helper", version.ref = "funsolBilling" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

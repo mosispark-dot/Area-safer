@@ -140,6 +140,10 @@ fun AppUsageScreen(
                         }
                         Button(
                             onClick = {
+                                com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper.logPermissionRequest(
+                                    com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper.Permission.USAGE,
+                                    source = "app_usage"
+                                )
                                 try {
                                     val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
                                         data = Uri.parse("package:${context.packageName}")

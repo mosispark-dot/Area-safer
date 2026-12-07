@@ -143,7 +143,7 @@ fun AppNavigationDrawer(
                             color = Color(0xFF78350F)
                         )
                         Text(
-                            text = "Remove ads & unlock features",
+                            text = "Unlock all features",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF92400E)

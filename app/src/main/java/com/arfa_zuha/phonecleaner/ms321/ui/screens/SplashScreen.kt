@@ -1,8 +1,5 @@
 package com.arfa_zuha.phonecleaner.ms321.ui.screens
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -25,32 +22,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.arfa_zuha.phonecleaner.ms321.PhoneCleanerApp
 import com.arfa_zuha.phonecleaner.ms321.R
 import kotlinx.coroutines.delay
-
-fun Context.findActivity(): Activity? {
-    var currentContext = this
-    while (currentContext is ContextWrapper) {
-        if (currentContext is Activity) {
-            return currentContext
-        }
-        currentContext = currentContext.baseContext
-    }
-    return null
-}
 
 @Composable
 fun SplashScreen(
     onSplashFinished: () -> Unit
 ) {
     val scaleAnim = remember { Animatable(0.5f) }
-    val context = LocalContext.current
 
     LaunchedEffect(Unit) {
         scaleAnim.animateTo(
@@ -69,26 +52,7 @@ fun SplashScreen(
         
         delay(600L) // Total splash logo animation ~1.5 sec
         
-        val activity = context.findActivity()
-        val app = activity?.application as? PhoneCleanerApp
-
-        val safeAdManager = try {
-            app?.appOpenAdManager
-        } catch (e: Throwable) {
-            null
-        }
-
-        if (activity != null && !activity.isFinishing && !activity.isDestroyed && safeAdManager != null) {
-            try {
-                safeAdManager.fetchAdAndShow(activity) {
-                    onSplashFinished()
-                }
-            } catch (e: Throwable) {
-                onSplashFinished()
-            }
-        } else {
-            onSplashFinished()
-        }
+        onSplashFinished()
     }
 
     Surface(
@@ -167,19 +131,6 @@ fun SplashScreen(
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.primaryContainer
                 )
-
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = "Ad is loading, please wait...",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
             }
         }
     }

@@ -19,8 +19,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -33,10 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import android.app.Activity
 import androidx.compose.ui.platform.LocalContext
-import com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper
-import com.arfa_zuha.phonecleaner.ms321.ads.NativeBannerAd
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -133,7 +132,6 @@ fun DuplicateScreen(
     }
 
     val context = LocalContext.current
-    val currentActivity = context as? Activity ?: generateSequence(context) { if (it is android.content.ContextWrapper) it.baseContext else null }.firstOrNull { it is Activity } as? Activity
     val isLoading by viewModel.isLoading.collectAsState()
     
     // Keep screen on during scanning
@@ -158,58 +156,75 @@ fun DuplicateScreen(
 
     Scaffold(
         containerColor = Color(0xFFFAFAFC),
+        // MainActivity's Scaffold already reserves the system-bar insets; don't add them twice,
+        // or the bottom Delete/Share bar floats above the screen edge.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Surface(
-                color = Color.White,
-                shadowElevation = 0.5.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                Surface(
+                    color = Color.White,
+                    shadowElevation = 0.5.dp
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFFF1F5F9),
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    Row(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clickable {
-                                if (currentCategory != null) {
-                                    viewModel.resetCategory()
-                                } else {
-                                    onBackClick()
-                                }
-                            }
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = Color(0xFF1E293B),
-                                modifier = Modifier.size(20.dp)
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFFF1F5F9),
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clickable {
+                                    if (currentCategory != null) {
+                                        viewModel.resetCategory()
+                                    } else {
+                                        onBackClick()
+                                    }
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color(0xFF1E293B),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            val mainTitle = if (currentCategory == null) "Duplicate Files Cleaner" else "${currentCategory!!.label} Duplicates"
+                            val subTitle = if (currentCategory == null) "Select media category to scan & remove duplicates" else "Review side-by-side & delete clone copies"
+                            Text(
+                                text = mainTitle,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 17.5.sp,
+                                color = Color(0xFF0F172A)
+                            )
+                            Text(
+                                text = subTitle,
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF64748B)
                             )
                         }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        val mainTitle = if (currentCategory == null) "Duplicate Files Finder" else "${currentCategory!!.label} Duplicates"
-                        val subTitle = if (currentCategory == null) "Find & remove exact duplicate media clones" else "Review side-by-side & delete clone copies"
-                        Text(
-                            text = mainTitle,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 18.sp,
-                            color = Color(0xFF0F172A)
-                        )
-                        Text(
-                            text = subTitle,
-                            fontSize = 11.5.sp,
-                            color = Color(0xFF64748B)
-                        )
-                    }
                 }
+
+                // Permanent 3-Category (+Audio) Top Filter Tab Buttons
+                DuplicateCategoryTabs(
+                    selectedCategory = currentCategory,
+                    onCategorySelected = { category ->
+                        viewModel.scanDuplicates(category)
+                    }
+                )
             }
         }
     ) { padding ->
@@ -240,9 +255,77 @@ fun DuplicateScreen(
 }
 
 @Composable
+fun DuplicateCategoryTabs(
+    selectedCategory: FileCategory?,
+    onCategorySelected: (FileCategory) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val categories = remember {
+        listOf(
+            Triple(FileCategory.IMAGE, Icons.Default.Image, Color(0xFF10B981)),
+            Triple(FileCategory.VIDEO, Icons.Default.VideoLibrary, Color(0xFF0284C7)),
+            Triple(FileCategory.AUDIO, Icons.Default.AudioFile, Color(0xFFF59E0B))
+        )
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        categories.forEach { (category, icon, activeColor) ->
+            val isSelected = selectedCategory == category
+
+            Surface(
+                onClick = { onCategorySelected(category) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSelected) activeColor else Color(0xFFF8FAFC),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isSelected) activeColor else Color(0xFFE2E8F0)
+                ),
+                shadowElevation = if (isSelected) 2.dp else 0.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = category.label,
+                        tint = if (isSelected) Color.White else activeColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = when (category) {
+                            FileCategory.IMAGE -> "Images"
+                            FileCategory.VIDEO -> "Videos"
+                            FileCategory.AUDIO -> "Audio"
+                            else -> category.label
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (isSelected) Color.White else Color(0xFF334155),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun DuplicateCategories(onCategoryClick: (FileCategory) -> Unit) {
     val context = LocalContext.current
-    val currentActivity = context as? Activity ?: generateSequence(context) { if (it is android.content.ContextWrapper) it.baseContext else null }.firstOrNull { it is Activity } as? Activity
     val isAllFilesPermissionGranted = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
@@ -251,9 +334,12 @@ fun DuplicateCategories(onCategoryClick: (FileCategory) -> Unit) {
         }
     }
 
+    val scrollState = rememberScrollState()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(scrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -301,6 +387,10 @@ fun DuplicateCategories(onCategoryClick: (FileCategory) -> Unit) {
                     }
                     Button(
                         onClick = {
+                            com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper.logPermissionRequest(
+                                com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper.Permission.ALL_FILES,
+                                source = "duplicates"
+                            )
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                 try {
                                     val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
@@ -360,7 +450,7 @@ fun DuplicateCategories(onCategoryClick: (FileCategory) -> Unit) {
                         color = Color(0xFF0F172A)
                     )
                     Text(
-                        text = "Scan media categories to find duplicate photos, videos & docs",
+                        text = "Scan media categories to find duplicate photos, videos & audio",
                         fontSize = 11.5.sp,
                         color = Color(0xFF64748B)
                     )
@@ -396,13 +486,6 @@ fun DuplicateCategories(onCategoryClick: (FileCategory) -> Unit) {
             icon = Icons.Default.AudioFile,
             color = Color(0xFFF59E0B),
             onClick = { onCategoryClick(FileCategory.AUDIO) }
-        )
-        CategoryCard(
-            title = "Duplicate Documents",
-            subtitle = "Find PDF & document copies",
-            icon = Icons.AutoMirrored.Filled.InsertDriveFile,
-            color = Color(0xFF8B5CF6),
-            onClick = { onCategoryClick(FileCategory.DOCUMENT) }
         )
     }
 }
@@ -469,7 +552,6 @@ fun DuplicateResultsView(
     onPreviewFile: (DuplicateFile) -> Unit
 ) {
     val context = LocalContext.current
-    val currentActivity = context as? Activity ?: generateSequence(context) { if (it is android.content.ContextWrapper) it.baseContext else null }.firstOrNull { it is Activity } as? Activity
     val isLoading by viewModel.isLoading.collectAsState()
     val scanProgressPercent by viewModel.scanProgressPercent.collectAsState()
     val scanPhaseMessage by viewModel.scanPhaseMessage.collectAsState()
@@ -559,27 +641,46 @@ fun DuplicateResultsView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Keep Best Shots (${rawGroups.size} Groups)",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E293B)
-                        )
-                        Checkbox(
-                            checked = selectedCloneFiles.size == allDuplicateFiles.size - rawGroups.size,
-                            onCheckedChange = { viewModel.selectAllDuplicates(it) },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = Color(0xFF2563EB),
-                                uncheckedColor = Color(0xFF94A3B8),
-                                checkmarkColor = Color.White
+                        Column {
+                            Text(
+                                text = "Keep Best Shots (${rawGroups.size} Groups)",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1E293B)
                             )
-                        )
+                            Text(
+                                text = "Auto-select duplicate clones for deletion",
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B)
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (selectedCloneFiles.isNotEmpty() && selectedCloneFiles.size == allDuplicateFiles.size - rawGroups.size) "Deselect All" else "Select Clones",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF2563EB)
+                            )
+                            Checkbox(
+                                checked = selectedCloneFiles.isNotEmpty() && selectedCloneFiles.size == allDuplicateFiles.size - rawGroups.size,
+                                onCheckedChange = { viewModel.selectAllDuplicates(it) },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = Color(0xFF2563EB),
+                                    uncheckedColor = Color(0xFF94A3B8),
+                                    checkmarkColor = Color.White
+                                )
+                            )
+                        }
                     }
                 }
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 76.dp)
+                    // Room for the bottom action bar so the last row isn't hidden under it.
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 84.dp)
                 ) {
                     items(rawGroups) { group ->
                         DuplicateGroupCard(
@@ -591,21 +692,22 @@ fun DuplicateResultsView(
                 }
             }
 
-            // Bottom Action Bar: Share & Delete Buttons
+            // Bottom Fixed Action Bar: Share & Delete, pinned to the very bottom of the screen
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter),
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
                 color = Color.White,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                shadowElevation = 16.dp,
+                border = BorderStroke(0.5.dp, Color(0xFFE2E8F0))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Share Button
                     OutlinedButton(
@@ -615,39 +717,66 @@ fun DuplicateResultsView(
                             .weight(1f)
                             .height(48.dp),
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color(0xFFF8FAFC),
+                            contentColor = Color(0xFF1E293B),
+                            disabledContainerColor = Color(0xFFF1F5F9),
+                            disabledContentColor = Color(0xFF94A3B8)
+                        ),
+                        border = BorderStroke(1.dp, if (selectedCloneFiles.isNotEmpty()) Color(0xFFCBD5E1) else Color(0xFFE2E8F0))
                     ) {
-                        Icon(Icons.Default.Share, contentDescription = "Share", modifier = Modifier.size(18.dp), tint = Color(0xFF334155))
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share",
+                            modifier = Modifier.size(18.dp),
+                            tint = if (selectedCloneFiles.isNotEmpty()) Color(0xFF2563EB) else Color(0xFF94A3B8)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF334155))
+                        Text(
+                            text = "Share",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
 
                     // Delete Button
                     Button(
                         onClick = {
-                            viewModel.deleteSelectedFiles {
-                                currentActivity?.let { act ->
-                                    InterstitialAdHelper.showAd(act) {}
-                                }
-                            }
+                            viewModel.deleteSelectedFiles()
                         },
                         enabled = selectedCloneFiles.isNotEmpty(),
                         modifier = Modifier
-                            .weight(2f)
+                            .weight(1.7f)
                             .height(48.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFFEF4444),
-                            disabledContainerColor = Color(0xFFFCA5A5)
+                            contentColor = Color.White,
+                            disabledContainerColor = Color(0xFFE2E8F0),
+                            disabledContentColor = Color(0xFF94A3B8)
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = if (selectedCloneFiles.isNotEmpty()) 4.dp else 0.dp
                         )
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete",
+                            modifier = Modifier.size(18.dp),
+                            tint = if (selectedCloneFiles.isNotEmpty()) Color.White else Color(0xFF94A3B8)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
+                        val btnText = if (selectedCloneFiles.isNotEmpty()) {
+                            "Delete (${viewModel.formatBytes(totalSelectedBytes)})"
+                        } else {
+                            "Select Files to Delete"
+                        }
                         Text(
-                            text = "Delete (${selectedCloneFiles.size})",
-                            fontSize = 14.sp,
+                            text = btnText,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -665,13 +794,13 @@ fun DuplicateGroupCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         val titleName = group.files.firstOrNull()?.name ?: "Unknown"
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 10.dp),
+                .padding(bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -692,22 +821,33 @@ fun DuplicateGroupCard(
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            group.files.take(3).forEach { file ->
-                DuplicateImageItem(
-                    file = file,
-                    viewModel = viewModel,
-                    onPreviewClick = { onPreviewFile(file) },
-                    modifier = Modifier.weight(1f).aspectRatio(0.7f)
-                )
-            }
-            val emptySlots = 3 - minOf(group.files.size, 3)
-            if (emptySlots in 1..2) {
-                for (slot in 0 until emptySlots) {
-                    Spacer(modifier = Modifier.weight(1f))
+        // Compact grid: photos/videos as small squares, 4 per row, so more fit on screen.
+        // Audio/documents keep 3 per row because their tiles carry a name and icon.
+        val isVisualMedia = group.files.firstOrNull()?.category.let {
+            it == FileCategory.IMAGE || it == FileCategory.VIDEO
+        }
+        val columns = if (isVisualMedia) 4 else 3
+        val tileRatio = if (isVisualMedia) 1f else 0.8f
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            group.files.chunked(columns).forEach { rowFiles ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowFiles.forEach { file ->
+                        DuplicateImageItem(
+                            file = file,
+                            viewModel = viewModel,
+                            onPreviewClick = { onPreviewFile(file) },
+                            compact = isVisualMedia,
+                            modifier = Modifier.weight(1f).aspectRatio(tileRatio)
+                        )
+                    }
+                    // Keep tile size equal in a partly filled last row.
+                    repeat(columns - rowFiles.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -719,10 +859,12 @@ fun DuplicateImageItem(
     file: DuplicateFile,
     viewModel: DuplicateViewModel,
     onPreviewClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Small tiles (4 per row): slimmer overlays so the picture stays visible.
+    compact: Boolean = false
 ) {
     val context = LocalContext.current
-    val currentActivity = context as? Activity ?: generateSequence(context) { if (it is android.content.ContextWrapper) it.baseContext else null }.firstOrNull { it is Activity } as? Activity
+    val overlayPad = if (compact) 4.dp else 6.dp
     val fileExists = remember(file.path, file.uri) {
         (file.path.isNotEmpty() && File(file.path).exists()) || file.uri != Uri.EMPTY
     }
@@ -731,7 +873,7 @@ fun DuplicateImageItem(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable {
-                launchSystemMediaPlayer(context, file)
+                onPreviewClick()
             }
             .background(Color.White)
             .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(12.dp))
@@ -804,7 +946,7 @@ fun DuplicateImageItem(
                         imageVector = Icons.Default.PlayCircleFilled,
                         contentDescription = "Play Video",
                         tint = Color.White,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(if (compact) 28.dp else 38.dp)
                     )
                 }
             }
@@ -922,8 +1064,8 @@ fun DuplicateImageItem(
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(6.dp)
-                .size(26.dp)
+                .padding(overlayPad)
+                .size(if (compact) 22.dp else 26.dp)
                 .clip(CircleShape)
                 .background(if (file.isSelected) Color(0xFF6B7280) else Color.Black.copy(alpha = 0.45f))
                 .border(1.5.dp, Color.White, CircleShape)
@@ -935,7 +1077,7 @@ fun DuplicateImageItem(
                     imageVector = Icons.Default.Check,
                     contentDescription = "Selected",
                     tint = Color.White,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                 )
             }
         }
@@ -944,12 +1086,12 @@ fun DuplicateImageItem(
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(6.dp)
-                .size(24.dp)
+                .padding(overlayPad)
+                .size(if (compact) 20.dp else 24.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.5f))
                 .clickable {
-                    launchSystemMediaPlayer(context, file)
+                    onPreviewClick()
                 },
             contentAlignment = Alignment.Center
         ) {
@@ -957,7 +1099,7 @@ fun DuplicateImageItem(
                 imageVector = Icons.Default.Visibility,
                 contentDescription = "Preview",
                 tint = Color.White,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(if (compact) 12.dp else 14.dp)
             )
         }
 
@@ -966,13 +1108,20 @@ fun DuplicateImageItem(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.65f))
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .background(Color.Black.copy(alpha = 0.6f))
+                .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = if (compact) 2.dp else 4.dp),
+            horizontalArrangement = if (compact) Arrangement.Center else Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = "Size", color = Color.White, fontSize = 9.5.sp)
-            Text(text = viewModel.formatBytes(file.size), color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+            // Small tiles: just the size, centered, so it fits on one line.
+            if (!compact) Text(text = "Size", color = Color.White, fontSize = 9.5.sp)
+            Text(
+                text = viewModel.formatBytes(file.size),
+                color = Color.White,
+                fontSize = if (compact) 8.5.sp else 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }
@@ -983,7 +1132,6 @@ fun FastAudioPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val currentActivity = context as? Activity ?: generateSequence(context) { if (it is android.content.ContextWrapper) it.baseContext else null }.firstOrNull { it is Activity } as? Activity
     var isPlaying by remember { mutableStateOf(false) }
     var currentPosition by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(1f) }
@@ -1123,7 +1271,6 @@ fun ImagePreviewDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val currentActivity = context as? Activity ?: generateSequence(context) { if (it is android.content.ContextWrapper) it.baseContext else null }.firstOrNull { it is Activity } as? Activity
     val imageModel: Any = remember(file.uri, file.path, file.previewUrl) {
         when {
             file.uri != Uri.EMPTY -> file.uri

@@ -182,6 +182,10 @@ fun FileManagerDashboard(
                         }
                         Button(
                             onClick = {
+                                com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper.logPermissionRequest(
+                                    com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper.Permission.ALL_FILES,
+                                    source = "file_manager"
+                                )
                                 try {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                         val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {

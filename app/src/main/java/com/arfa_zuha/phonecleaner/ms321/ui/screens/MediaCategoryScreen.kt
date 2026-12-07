@@ -1,6 +1,5 @@
 package com.arfa_zuha.phonecleaner.ms321.ui.screens
 
-import android.app.Activity
 import android.content.Intent
 import android.media.MediaPlayer
 import android.widget.MediaController
@@ -64,7 +63,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
-import com.arfa_zuha.phonecleaner.ms321.ads.InterstitialAdHelper
 import com.arfa_zuha.phonecleaner.ms321.data.MediaFile
 import com.arfa_zuha.phonecleaner.ms321.data.MediaFolder
 import com.arfa_zuha.phonecleaner.ms321.data.MediaType
@@ -153,21 +151,13 @@ fun MediaCategoryScreen(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
-    val activity = context as? Activity
     
     val handleFileClick: (MediaFile) -> Unit = { file ->
         if (isMultiSelecting) {
             viewModel.toggleFileSelection(file.id)
         } else {
-            val showSheet = {
-                selectedFile = file
-                showBottomSheet = true
-            }
-            if (activity != null) {
-                InterstitialAdHelper.showFileManagerAdWithCooldown(activity, showSheet)
-            } else {
-                showSheet()
-            }
+            selectedFile = file
+            showBottomSheet = true
         }
     }
     

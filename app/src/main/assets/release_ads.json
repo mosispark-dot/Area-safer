@@ -1,0 +1,27 @@
+[
+  {
+    "splash_banner": "ca-app-pub-8393457688147659/4069936000",
+    "appopen_splash": "ca-app-pub-8393457688147659/4369318908",
+    "isSplashNativeOn": true,
+    "isbannerSplashOn": true,
+    "isSplashAppOpenOn": true,
+    "isSplashInterOn": true,
+    "splash_native": "ca-app-pub-8393457688147659/5682400578",
+    "splash_inter": "ca-app-pub-8393457688147659/5382269245",
+    "isOnboardingNativeOn": true,
+    "onboarding_native": "ca-app-pub-8393457688147659/5682400578",
+    "onboarding_native_type": "SMALL",
+    "isOnboardingInterOn": true,
+    "onboarding_inter": "ca-app-pub-8393457688147659/5382269245",
+    "isHomeInterOn": true,
+    "home_inter": "ca-app-pub-8393457688147659/5382269245",
+    "home_inter_click_count": 3,
+    "isInAppInterOn": true,
+    "inapp_inter": "ca-app-pub-8393457688147659/5382269245",
+    "isHomeBannerOn": true,
+    "home_banner": "ca-app-pub-8393457688147659/4069936000",
+    "home_banner_type": "ADAPTIVE",
+    "isAppOpenOn": true,
+    "appopen_onresume": "ca-app-pub-8393457688147659/4369318908"
+  }
+]

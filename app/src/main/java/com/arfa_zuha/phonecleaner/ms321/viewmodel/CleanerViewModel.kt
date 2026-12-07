@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.arfa_zuha.phonecleaner.ms321.analytics.AnalyticsHelper
 import com.arfa_zuha.phonecleaner.ms321.data.AppInfoItem
 import com.arfa_zuha.phonecleaner.ms321.data.BatteryInfo
 import com.arfa_zuha.phonecleaner.ms321.data.BatteryRepository
@@ -87,7 +88,7 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun clearJunkFiles(onFinished: (() -> Unit)? = null) {
+    fun clearJunkFiles() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, statusMessage = "Cleaning junk & temp files...") }
             val cleared = repository.clearJunkFiles()
@@ -99,7 +100,7 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
                     statusMessage = "Successfully freed ${formatBytes(cleared)} of junk files!"
                 )
             }
-            onFinished?.invoke()
+            AnalyticsHelper.logCleanAction("junk_clean", sizeFreedBytes = cleared)
         }
     }
 
@@ -174,6 +175,13 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     isCompressing = false,
                     result = res
+                )
+            }
+            if (res.isSuccess) {
+                AnalyticsHelper.logCleanAction(
+                    actionType = "compress_${currentState.selectedType.name.lowercase()}",
+                    sizeFreedBytes = (res.originalSize - res.compressedSize).coerceAtLeast(0L),
+                    itemCount = res.fileCount
                 )
             }
             refreshData()

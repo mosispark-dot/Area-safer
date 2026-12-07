@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">Phone cleaner</string>
+    <string name="start_free_trial">START FREE TRIAL</string>
+    <string name="trial_price_format">%s/week after FREE 3-day trial</string>
+    <string name="subscribe">SUBSCRIBE</string>
+    <string name="subscribe_price_format">%s/week, billed today. Auto-renews weekly.</string>
+    <string name="price_loading">Loading price from Google Play…</string>
+    <string name="trial_unavailable">Free trial isn\'t available for this account. You can still subscribe at the weekly price shown.</string>
+    <string name="splash_inapp_disclaimer">Subscription is billed after the trial ends and will auto-renew. Cancel subscription anytime before trial ends to avoid charges.</string>
+    <string name="app_list_visibility_note">Showing apps with a home-screen icon.</string>
+    <string name="subscribe_disclaimer">Subscription is billed when you confirm and auto-renews weekly. Cancel anytime in Google Play.</string>
 </resources>
